@@ -12,6 +12,15 @@ uv run tox -e py314
 uv build
 ```
 
+To replace an installed CLI with the current checkout, rebuild it without cached
+packages:
+
+```bash
+uv tool install --force --reinstall-package appletextnotes --no-cache .
+```
+
+An installed tool is a separate copy; editing the checkout does not update it.
+
 OSV-Scanner must be on `PATH`. On other platforms, install it using a package
 manager or an [official release](https://github.com/google/osv-scanner/releases).
 Its pre-commit hook uses the installed executable, so no Go environment or scanner

@@ -105,7 +105,7 @@ Return a Pydantic `MergeResult` containing outcome, resulting text, and sanitize
 
 ### Workspace and state
 
-Store notes as `<sanitized-title>--<local-id>.txt`, with a permanent local ID independent of remote identifiers. The first line controls the remote title; filenames remain stable after creation.
+Store imported notes as lowercase ASCII filenames matching `[a-z0-9_-]+\.txt`, using hyphenated numeric suffixes for case-insensitive collisions. Keep permanent local and remote identifiers only in state JSON. The first line controls the remote title; filenames remain stable after creation, including legacy names.
 
 Human-readable state contains:
 
@@ -150,6 +150,12 @@ ImapNotes3 can replace both the IMAP UID and note UUID when editing. Track ident
 Never match solely by title or timestamp. Treat unmatched simultaneous disappearances and additions as identity ambiguity rather than automatically deleting notes.
 
 Provide `link <file> --remote-uid <uid>` for explicit association.
+For uncertain identity with no known counterpart, provide explicit
+`resolve --keep-local <file>` to upload a separate note and
+`resolve --accept-remote-deletion <file>` to remove the local file without touching
+remote messages. List only candidates sharing saved identifiers or exact base
+content; other additions still block automatic deletion. Refresh existing identity
+conflicts and clear them if a unique counterpart can be identified again.
 
 A UIDVALIDITY reset triggers a full inventory while preserving local edits and merge bases. Missing previously synchronized mailboxes produce errors; only initialization with `--create-folder` creates one.
 
@@ -167,9 +173,9 @@ A UIDVALIDITY reset triggers a full inventory while preserving local edits and m
 | One side deleted, counterpart unchanged | Propagate deletion                           |
 | One side deleted, counterpart edited    | Preserve content and record conflict         |
 | Both deleted                            | Retain completed tombstone                   |
-| Identity uncertain                      | Preserve versions and require linking        |
+| Identity uncertain                      | Preserve versions; require explicit choice   |
 
-For unresolved text conflicts, write identical marked output to the tracked file and a `.remote-conflict.txt` companion. Preserve base and original inputs in state. Exclude companions from new-note discovery.
+For unresolved text conflicts, write identical marked output to the tracked file and a `_remote-conflict.txt` companion. Preserve base and original inputs in state. Exclude both current and legacy `.remote-conflict.txt` companions from new-note discovery, and remove both on resolution.
 
 `resolve <file>` requires removal of conflict markers and rechecks the remote version. If it changed again, merge against that version. Remove companions only after successful resolution.
 

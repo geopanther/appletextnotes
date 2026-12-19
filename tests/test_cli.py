@@ -252,3 +252,42 @@ def test_cli_env_file_and_connection_failure(tmp_path, monkeypatch):
 
     monkeypatch.setattr("appletextnotes.cli.IMAPTransport.connect", fail)
     assert main(["--env-file", str(dotenv), "init"]) == 1
+
+
+@pytest.mark.usefixtures("no_password_prompt")
+@pytest.mark.parametrize("source", ["workspace", "cwd", "environment", "cli", "explicit"])
+def test_workspace_dotenv_precedence(tmp_path, monkeypatch, source):
+    workspace = tmp_path / "notes"
+    workspace.mkdir()
+    (workspace / ".env").write_text(
+        "APPLETEXTNOTES_IMAP_SERVER=workspace\n"
+        "APPLETEXTNOTES_IMAP_USERNAME=user\nAPPLETEXTNOTES_IMAP_PASSWORD=secret\n"
+    )
+    args = ["--workspace", str(workspace)]
+    if source in {"cwd", "environment", "cli"}:
+        (tmp_path / ".env").write_text("APPLETEXTNOTES_IMAP_SERVER=cwd\n")
+    if source in {"environment", "cli"}:
+        monkeypatch.setenv("APPLETEXTNOTES_IMAP_SERVER", "environment")
+    if source == "cli":
+        args.extend(["--imap-server", "cli"])
+    if source == "explicit":
+        dotenv = tmp_path / "explicit.env"
+        dotenv.write_text(
+            "APPLETEXTNOTES_IMAP_SERVER=explicit\n"
+            "APPLETEXTNOTES_IMAP_USERNAME=user\nAPPLETEXTNOTES_IMAP_PASSWORD=secret\n"
+        )
+        args.extend(["--env-file", str(dotenv)])
+    server = MockServer()
+
+    def connect(settings):
+        assert settings.imap_server == source
+        assert settings.imap_password.get_secret_value() == "secret"
+        return server.client()
+
+    monkeypatch.setattr("appletextnotes.cli.IMAPTransport.connect", connect)
+    assert main([*args, "init"]) == 0
+    nested = workspace / "nested"
+    nested.mkdir()
+    # Discovery must use the initialized workspace's dotenv as well.
+    args[1] = str(nested)
+    assert main([*args, "pull"]) == 0

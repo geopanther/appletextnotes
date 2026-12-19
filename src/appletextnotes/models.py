@@ -6,6 +6,12 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+CONFLICT_SUFFIXES = ("_remote-conflict.txt", ".remote-conflict.txt")
+
+
+def conflict_paths(path: str) -> tuple[str, ...]:
+    return tuple(path.removesuffix(".txt") + suffix for suffix in CONFLICT_SUFFIXES)
+
 
 def digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -88,7 +94,7 @@ class NoteRecord(Model):
 
     @property
     def companion(self) -> str:
-        return self.path.removesuffix(".txt") + ".remote-conflict.txt"
+        return conflict_paths(self.path)[0]
 
     def advance(self, text: str, remote: RemoteNote | None = None) -> None:
         self.base_text = text
@@ -113,9 +119,23 @@ class PendingOperation(Model):
     message_id: str | None = None
     apple_uuid: str | None = None
     conflict: Conflict | None = None
+    unrelated_remote: list[RemoteNote] = Field(default_factory=list)
+    observed_peers: list[RemoteNote] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_operation(self) -> Self:
+        if self.unrelated_remote and (self.action != "delete_local" or self.remote_before):
+            raise ValueError("unrelated remote observations require an explicit local deletion")
+        if self.observed_peers and (
+            self.action != "download"
+            or self.remote_before is None
+            or not self.remote_before.apple_uuid
+            or any(
+                peer.uid == self.old_uid or peer.apple_uuid != self.remote_before.apple_uuid
+                for peer in self.observed_peers
+            )
+        ):
+            raise ValueError("observed peer versions require a download with the same Apple UUID")
         if self.action == "upload" and (
             self.text is None or not self.message_id or not self.apple_uuid
         ):

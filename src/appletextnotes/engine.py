@@ -15,6 +15,7 @@ from appletextnotes.models import (
     State,
     StructuredError,
     SyncResult,
+    conflict_paths,
 )
 from appletextnotes.planner import decide
 from appletextnotes.settings import Settings
@@ -106,6 +107,20 @@ class SyncEngine:
         return matches, available, ambiguous
 
     @staticmethod
+    def _identity_candidates(
+        note: NoteRecord, inventory: dict[int, RemoteNote], available: set[int]
+    ) -> list[RemoteNote]:
+        # Unknown replacements still block automatic deletion. Unrelated additions
+        # are not evidence that a specific file belongs to those remote notes.
+        return [
+            remote
+            for remote in (inventory[uid] for uid in sorted(available))
+            if (note.apple_uuid is not None and remote.apple_uuid == note.apple_uuid)
+            or (note.message_id is not None and remote.message_id == note.message_id)
+            or remote.text == note.base_text
+        ]
+
+    @staticmethod
     def _allowed(action: str, mode: str) -> bool:
         if mode == "pull" and action in {"upload", "merge", "delete_remote"}:
             return False
@@ -156,6 +171,8 @@ class SyncEngine:
                     continue
                 raw, local = self._local(note)
                 remote = matches.get(note.local_id)
+                if note.conflict and note.conflict.kind == "identity":
+                    note.conflict.candidates = self._identity_candidates(note, inventory, available)
                 if note.local_id in ambiguous:
                     if not note.conflict:
                         note.conflict = Conflict(
@@ -163,13 +180,15 @@ class SyncEngine:
                             base=note.base_text,
                             local=local,
                             remote=None,
-                            candidates=[inventory[uid] for uid in sorted(available)],
+                            candidates=self._identity_candidates(note, inventory, available),
                         )
                     result.conflicts += 1
                     result.operations.append(
                         PlannedOperation(note_id=note.local_id, path=note.path, action="identity")
                     )
                     continue
+                if note.conflict and note.conflict.kind == "identity" and remote is not None:
+                    note.conflict = None
                 if note.conflict:
                     result.conflicts += 1
                     continue
@@ -233,7 +252,21 @@ class SyncEngine:
                         PlannedOperation(note_id=note.local_id, path=note.path, action="download")
                     )
                     if not dry_run:
-                        self._begin(state, note, "download", remote.text, None, remote)
+                        self._begin(
+                            state,
+                            note,
+                            "download",
+                            remote.text,
+                            None,
+                            remote,
+                            observed_peers=[
+                                peer
+                                for peer in inventory.values()
+                                if remote.apple_uuid
+                                and peer.apple_uuid == remote.apple_uuid
+                                and peer.uid != remote.uid
+                            ],
+                        )
             if mode != "pull":
                 known = {n.path for n in state.notes.values()}
                 for path in self.store.discover():
@@ -298,9 +331,13 @@ class SyncEngine:
 
     def _new_record(self, state: State, text: str, *, path: str | None = None) -> NoteRecord:
         local_id = uuid4().hex
-        name = path or filename(text, local_id)
-        if self.store.path(name).exists() and path is None:
-            raise SyncError("generated note filename already exists")
+        if path is None:
+            occupied = {entry.name for entry in self.store.root.iterdir()}
+            for record in state.notes.values():
+                occupied.update((record.path, *conflict_paths(record.path)))
+            name = filename(text, occupied)
+        else:
+            name = path
         note = NoteRecord(local_id=local_id, path=name)
         state.notes[local_id] = note
         return note
@@ -325,6 +362,9 @@ class SyncEngine:
         remote: RemoteNote | None,
         *,
         conflict: Conflict | None = None,
+        fresh_identity: bool = False,
+        unrelated_remote: list[RemoteNote] | None = None,
+        observed_peers: list[RemoteNote] | None = None,
     ) -> None:
         assert state.uidvalidity is not None
         operation_id = uuid4().hex
@@ -340,8 +380,13 @@ class SyncEngine:
             old_uid=remote.uid if remote else None,
             uidvalidity=state.uidvalidity,
             message_id=f"<{operation_id}@appletextnotes.local>" if action == "upload" else None,
-            apple_uuid=(remote.apple_uuid if remote else note.apple_uuid) or str(uuid4()).upper(),
+            apple_uuid=(
+                None if fresh_identity else remote.apple_uuid if remote else note.apple_uuid
+            )
+            or str(uuid4()).upper(),
             conflict=conflict,
+            unrelated_remote=unrelated_remote or [],
+            observed_peers=observed_peers or [],
         )
         state.pending[operation_id] = op
         self.store.save(state)
@@ -393,9 +438,20 @@ class SyncEngine:
         return inventory
 
     @staticmethod
-    def _check_absent(state: State, note: NoteRecord, inventory: dict[int, RemoteNote]) -> None:
+    def _check_absent(
+        state: State,
+        note: NoteRecord,
+        inventory: dict[int, RemoteNote],
+        unrelated_remote: list[RemoteNote],
+    ) -> None:
         known = {n.uid for n in state.notes.values() if not n.deleted}
-        if any(r.uid not in known or r.uid == note.uid for r in inventory.values()):
+        # Confirmed observations remain comparable across UIDVALIDITY resets.
+        accepted = {(r.apple_uuid, r.message_id, r.text) for r in unrelated_remote}
+        if any(
+            (r.uid not in known or r.uid == note.uid)
+            and (r.apple_uuid, r.message_id, r.text) not in accepted
+            for r in inventory.values()
+        ):
             raise SyncError("a remote version appeared while its deletion was being reconciled")
 
     def _check_local(
@@ -414,9 +470,12 @@ class SyncEngine:
     ) -> None:
         if op.remote_before is None:
             return
+        observed = {(peer.apple_uuid, peer.message_id, peer.text) for peer in op.observed_peers}
         # A concurrently appended replacement can coexist with or retire the old UID.
         if op.remote_before.apple_uuid and any(
-            r.uid not in {op.old_uid, op.new_uid} and r.apple_uuid == op.remote_before.apple_uuid
+            r.uid not in {op.old_uid, op.new_uid}
+            and r.apple_uuid == op.remote_before.apple_uuid
+            and (r.apple_uuid, r.message_id, r.text) not in observed
             for r in inventory.values()
         ):
             raise SyncError("multiple remote versions appeared during synchronization")
@@ -425,6 +484,12 @@ class SyncEngine:
             return
         if current != op.remote_before:
             raise SyncError("remote version changed during synchronization; inspect pending state")
+
+    def _remove_companions(self, state: State, note: NoteRecord) -> None:
+        tracked = {record.path.casefold() for record in state.notes.values()}
+        for path in conflict_paths(note.path):
+            if path.casefold() not in tracked:
+                self.store.remove(path)
 
     def _execute(self, state: State, op: PendingOperation) -> None:
         note = state.notes[op.note_id]
@@ -483,11 +548,11 @@ class SyncEngine:
             note.advance(op.text, replacement)
             note.deleted = False
             if note.conflict:
-                self.store.remove(note.companion)
+                self._remove_companions(state, note)
                 note.conflict = None
         elif op.action in {"download", "delete_local", "conflict"}:
             if op.remote_before is None:
-                self._check_absent(state, note, inventory)
+                self._check_absent(state, note, inventory, op.unrelated_remote)
             self._check_remote(op, inventory)
             if op.action == "delete_local":
                 current = self.store.read(note.path)
@@ -495,9 +560,25 @@ class SyncEngine:
                     self._check_local(note, op)
                     self.store.remove(note.path)
                 note.deleted = True
+                if note.conflict:
+                    self._remove_companions(state, note)
+                    note.conflict = None
             else:
                 self._check_local(note, op, allow_result=True)
                 assert op.text is not None
+                if op.action == "conflict":
+                    if any(
+                        record.path.casefold() == note.companion.casefold()
+                        for record in state.notes.values()
+                    ):
+                        raise SyncError("conflict companion filename is already tracked")
+                    if note.conflict is None and self.store.read(note.companion) not in (
+                        None,
+                        op.text,
+                    ):
+                        raise SyncError(
+                            "conflict companion file already exists; originals retained"
+                        )
                 self.store.write(note.path, op.text)
                 if op.action == "conflict":
                     self.store.write(note.companion, op.text)
@@ -551,7 +632,9 @@ class SyncEngine:
         except (OSError, TransportError, StorageError, ValueError) as error:
             raise SyncError("link failed", invalid=True) from error
 
-    def resolve(self, path: str) -> None:
+    def resolve(
+        self, path: str, *, keep_local: bool = False, accept_remote_deletion: bool = False
+    ) -> None:
         try:
             with self.store.lock():
                 state = self._state()
@@ -563,20 +646,56 @@ class SyncEngine:
                 if note is None or note.conflict is None:
                     raise SyncError("file has no recorded conflict", invalid=True)
                 conflict = note.conflict
-                if conflict.kind == "identity":
-                    raise SyncError("use link to resolve uncertain identity", invalid=True)
+                explicit_choice = keep_local or accept_remote_deletion
+                if keep_local and accept_remote_deletion:
+                    raise SyncError("choose only one identity resolution", invalid=True)
+                if explicit_choice and conflict.kind != "identity":
+                    raise SyncError("these choices require an identity conflict", invalid=True)
+                if conflict.kind == "identity" and not explicit_choice:
+                    raise SyncError(
+                        "No remote counterpart could be identified. Use resolve --keep-local FILE "
+                        "to upload a separate note, or resolve --accept-remote-deletion FILE to "
+                        "delete the local file. Run sync for candidates and copyable commands; "
+                        "use link only for a remote note you have identified.",
+                        invalid=True,
+                    )
                 raw, local = self._local(note)
-                if local is None or has_markers(local):
+                if not accept_remote_deletion and (local is None or has_markers(local)):
                     raise SyncError(
                         "remove conflict markers and save the file before resolving", invalid=True
                     )
                 validity = self.transport.select(self.settings.imap_folder)
                 inventory = self._inventory()
                 matches, available, ambiguous = self._match(state, inventory, validity)
-                if note.local_id in ambiguous:
-                    raise SyncError("remote identity changed; use link before resolving")
                 remote = matches.get(note.local_id)
+                if explicit_choice and remote is not None:
+                    raise SyncError(
+                        "the remote counterpart can now be identified; run sync to review changes",
+                        invalid=True,
+                    )
+                if not explicit_choice and note.local_id in ambiguous:
+                    raise SyncError("remote identity changed; use link before resolving")
+                if state.uidvalidity != validity:
+                    for active in state.notes.values():
+                        matched = matches.get(active.local_id)
+                        if not active.deleted:
+                            active.uid = matched.uid if matched else None
                 state.uidvalidity = validity
+                if accept_remote_deletion:
+                    self._begin(
+                        state,
+                        note,
+                        "delete_local",
+                        None,
+                        raw,
+                        None,
+                        unrelated_remote=list(inventory.values()),
+                    )
+                    return
+                assert local is not None
+                if keep_local:
+                    self._begin(state, note, "upload", local, raw, None, fresh_identity=True)
+                    return
                 expected = conflict.remote
                 if remote is not None and remote.text != expected:
                     merged = Merger(

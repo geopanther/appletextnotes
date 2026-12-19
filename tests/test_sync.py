@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from appletextnotes.engine import SyncEngine, SyncError
@@ -49,7 +51,7 @@ def test_import_and_plaintext_upload(setup):
     store.write(record.path, "New title\n    Body\n")
     engine.sync()
     record = tracked(store)
-    assert record.path.startswith("Title--")
+    assert record.path == "title.txt"
     assert record.uid != uid
     remote = server.client().inventory()
     assert len(remote) == 1
@@ -68,6 +70,56 @@ def test_new_local_and_multiple_notes(setup):
     assert len(store.load().notes) == 2
     assert len(server.client().inventory()) == 2
     assert store.read("mine.txt") == "Local\nbody"
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_import_duplicate_titles_and_existing_paths(setup, dry_run):
+    server, store, engine = setup
+    store.write("TITLE.txt", "Local\nkeep me")
+    (store.root / "title-2.txt").mkdir()
+    store.write("TITLE-3_remote-conflict.txt", "Existing conflict")
+    for text in ["Title\nfirst", "Title\nsecond", "TITLE\nthird"]:
+        add(server, text)
+    result = engine.sync(mode="pull", dry_run=dry_run)
+    paths = [op.path for op in result.operations if op.action == "download"]
+    assert paths == ["title-4.txt", "title-5.txt", "title-6.txt"]
+    assert store.read("TITLE.txt") == "Local\nkeep me"
+    assert store.read("TITLE-3_remote-conflict.txt") == "Existing conflict"
+    if dry_run:
+        assert not store.load().notes
+        assert not store.path(paths[0]).exists()
+    else:
+        state = store.load()
+        assert len(state.notes) == 3
+        for note in state.notes.values():
+            assert re.fullmatch(r"[a-z0-9_-]+\.txt", note.path)
+            assert re.fullmatch(r"[a-z0-9_-]+\.txt", note.companion)
+            assert note.local_id not in note.path
+            assert note.message_id is not None
+            assert store.read(note.path) == note.base_text
+        assert not server.counts["append"]
+
+
+def test_import_preserves_legacy_mapping_and_tombstone_paths(setup):
+    from appletextnotes.models import NoteRecord
+
+    server, store, engine = setup
+    uid = add(server, "Title\noriginal")
+    remote = decode_note(uid, server.boxes["Notes"][uid][0])
+    record = NoteRecord(local_id="legacy", path="Title--legacy.txt")
+    record.advance(remote.text, remote)
+    state = store.load()
+    state.notes[record.local_id] = record
+    state.notes["deleted"] = NoteRecord(local_id="deleted", path="Title.txt", deleted=True)
+    store.save(state)
+    store.write(record.path, remote.text)
+    add(server, "Title\nnew")
+    engine.sync(mode="pull")
+    state = store.load()
+    assert state.notes["legacy"].path == "Title--legacy.txt"
+    imported = next(n for n in state.notes.values() if n.local_id not in {"legacy", "deleted"})
+    assert imported.path == "title-2.txt"
+    assert store.read(record.path) == remote.text
 
 
 def test_remote_edit_identity_reset_and_identical_edits(setup):
@@ -103,7 +155,8 @@ def test_disjoint_merge(setup):
     assert tracked(store).base_text == store.read(record.path)
 
 
-def test_conflict_copies_repeated_sync_and_resolve(setup):
+@pytest.mark.parametrize("legacy_companion", [False, True])
+def test_conflict_copies_repeated_sync_and_resolve(setup, legacy_companion):
     server, store, engine = setup
     uid = add(server, "Title\nbase\n")
     engine.sync()
@@ -113,12 +166,16 @@ def test_conflict_copies_repeated_sync_and_resolve(setup):
     result = engine.sync()
     assert result.conflicts == 1
     record = tracked(store)
+    assert re.fullmatch(r"[a-z0-9_-]+\.txt", record.companion)
     assert record.conflict.local == "Title\nlocal\n"
     assert record.conflict.base == "Title\nbase\n"
     assert store.read(record.path) == store.read(record.companion)
     assert list(server.client().inventory()) == [remote_uid]
     with pytest.raises(SyncError):
         engine.resolve(record.path)
+    legacy = record.path.removesuffix(".txt") + ".remote-conflict.txt"
+    if legacy_companion:
+        store.path(record.companion).rename(store.path(legacy))
     store.write(record.path, "Title\nresolved\n")
     engine.sync()
     assert store.read(record.path) == "Title\nresolved\n"
@@ -126,7 +183,54 @@ def test_conflict_copies_repeated_sync_and_resolve(setup):
     engine.resolve(record.path)
     assert tracked(store).conflict is None
     assert not store.path(record.companion).exists()
+    assert not store.path(legacy).exists()
     assert tracked(store).base_text == "Title\nresolved\n"
+
+
+@pytest.mark.parametrize("tracked_collision", [False, True])
+def test_conflict_companion_preserves_existing_file(setup, tracked_collision):
+    from appletextnotes.models import NoteRecord
+
+    server, store, engine = setup
+    uid = add(server, "Title\nbase\n")
+    engine.sync()
+    record = tracked(store)
+    store.write(record.companion, "Keep this file")
+    if tracked_collision:
+        state = store.load()
+        state.notes["other"] = NoteRecord(local_id="other", path=record.companion)
+        store.save(state)
+    store.write(record.path, "Title\nlocal\n")
+    replace(server, uid, "Title\nremote\n")
+    with pytest.raises(SyncError, match="companion"):
+        engine.sync()
+    assert store.read(record.path) == "Title\nlocal\n"
+    assert store.read(record.companion) == "Keep this file"
+    assert store.load().pending
+
+
+def test_resolving_conflict_preserves_tracked_legacy_companion(setup):
+    from appletextnotes.models import NoteRecord
+
+    server, store, engine = setup
+    uid = add(server, "Title\nbase\n")
+    engine.sync()
+    record = tracked(store)
+    store.write(record.path, "Title\nlocal\n")
+    replace(server, uid, "Title\nremote\n")
+    assert engine.sync().conflicts == 1
+    legacy = record.path.removesuffix(".txt") + ".remote-conflict.txt"
+    other_uid = add(server, "Other\nkeep me")
+    other = NoteRecord(local_id="other", path=legacy)
+    other.advance("Other\nkeep me", decode_note(other_uid, server.boxes["Notes"][other_uid][0]))
+    state = store.load()
+    state.notes["other"] = other
+    store.save(state)
+    store.write(legacy, other.base_text)
+    store.write(record.path, "Title\nresolved\n")
+    engine.resolve(record.path)
+    assert store.read(legacy) == other.base_text
+    assert not store.path(record.companion).exists()
 
 
 @pytest.mark.parametrize("deleted_side", ["local", "remote", "both"])
