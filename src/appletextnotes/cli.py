@@ -11,7 +11,9 @@ from pydantic import SecretStr, ValidationError
 from pydantic_settings import SettingsError
 
 from appletextnotes import __version__
+from appletextnotes.automation import watch
 from appletextnotes.engine import SyncEngine, SyncError
+from appletextnotes.launchagent import LaunchAgentError, install_launch_agent
 from appletextnotes.settings import Settings
 from appletextnotes.storage import Storage, StorageError
 from appletextnotes.transport import IMAPTransport, TransportError
@@ -38,6 +40,10 @@ def parser() -> argparse.ArgumentParser:
     commands = root.add_subparsers(dest="command", required=True)
     init = commands.add_parser("init", help="Initialize a workspace for the configured mailbox.")
     init.add_argument("--create-folder", action="store_true")
+    init.add_argument(
+        "--no-launch-agent", action="store_true", help="Skip macOS background sync installation."
+    )
+    commands.add_parser("watch", help="Watch local notes and sync the remote every ten minutes.")
     status = commands.add_parser(
         "status", help="Read local synchronization state without connecting."
     )
@@ -137,12 +143,16 @@ def print_conflict_commands(store: Storage, env_file: Path | None) -> None:
             print(shlex.join([*argv, "resolve", "--", note.path]), file=sys.stderr)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, interactive: bool = True) -> int:
     args = parser().parse_args(argv)
     transport = None
     try:
         root = args.workspace if args.command == "init" else discover(args.workspace)
         store = Storage(root)
+        if args.command == "watch":
+            store.load()
+            sync_argv = [*(sys.argv[1:] if argv is None else argv)[:-1], "sync"]
+            return watch(store, lambda: main(sync_argv, interactive=False))
         if args.command == "status":
             state = store.load()
             if args.json:
@@ -180,7 +190,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         try:
             settings = Settings(**values)
-            if settings.imap_server and settings.imap_username and settings.imap_password is None:
+            if (
+                interactive
+                and settings.imap_server
+                and settings.imap_username
+                and settings.imap_password is None
+            ):
                 settings.imap_password = prompt_password()
             settings.require_network()
         except ValidationError as error:
@@ -199,8 +214,20 @@ def main(argv: list[str] | None = None) -> int:
         transport = IMAPTransport.connect(settings)
         engine = SyncEngine(store, transport, settings)
         if args.command == "init":
-            engine.initialize(create_folder=args.create_folder)
+            if store.state_path.exists():
+                if store.load().identity != settings.identity():
+                    raise SyncError("workspace belongs to a different account or mailbox")
+            else:
+                engine.initialize(create_folder=args.create_folder)
             print(f"Initialized {root}")
+            if not args.no_launch_agent:
+                installed = install_launch_agent(store, settings, args.env_file)
+                if installed is not None:
+                    print(f"Installed launch agent: {installed}")
+                    print(
+                        "Background sync needs APPLETEXTNOTES_IMAP_PASSWORD in a dotenv file "
+                        "or the user launchd environment; prompted passwords are not saved."
+                    )
         elif args.command in {"sync", "pull", "push"}:
             result = engine.sync(mode=args.command, dry_run=args.dry_run)
             print(result.model_dump_json(indent=2))
@@ -218,6 +245,9 @@ def main(argv: list[str] | None = None) -> int:
             if any(n.conflict for n in store.load().notes.values()):
                 return 3
         return 0
+    except LaunchAgentError as error:
+        print(str(error), file=sys.stderr)
+        return 1
     except SyncError as error:
         print(str(error), file=sys.stderr)
         return 2 if error.invalid else 1

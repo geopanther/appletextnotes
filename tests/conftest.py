@@ -11,3 +11,5 @@ def isolate(tmp_path, monkeypatch):
         if key.startswith("APPLETEXTNOTES_"):
             monkeypatch.delenv(key)
     monkeypatch.chdir(tmp_path)
+    # CLI tests must never install or activate jobs in the developer's user session.
+    monkeypatch.setattr("appletextnotes.cli.install_launch_agent", lambda *args: None)

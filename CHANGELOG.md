@@ -17,6 +17,14 @@ changes under Unreleased until a final release is prepared.
 
 ### Added
 
+- macOS `init` installs a per-workspace user launch agent from a packaged plist
+  template. It reconciles remote changes every ten minutes and watches `.txt`
+  contents every two seconds to sync local changes, using the existing conflict
+  protection. `init --no-launch-agent` skips installation; Linux remains supported.
+- Foreground `watch` command with noninteractive credential loading, failure
+  retries and content checks that ignore metadata and conflict companions.
+- Repeatable initialization preserves workspace state while refreshing or
+  retrying agent installation. Background passwords stay out of agent plists.
 - Sync, pull, and push print copyable commands for each recorded conflict, with
   quoted filenames, the active CLI executable, workspace paths and explicit dotenv
   paths. JSON remains on stdout.
