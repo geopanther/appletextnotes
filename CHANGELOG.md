@@ -5,6 +5,24 @@ changes under Unreleased until a final release is prepared.
 
 ## Unreleased
 
+### Added
+
+- Sync, pull, and push print copyable commands for each recorded conflict, with
+  quoted filenames, workspace paths and explicit dotenv paths. JSON remains on stdout.
+- Identity conflicts offer commands to keep the local file as a separate remote
+  note, accept its remote deletion, or link a known counterpart.
+- Document automatic merging, content-based conflict detection and timestamps in state.
+
+### Fixed
+
+- Identity candidates require shared identifiers or saved content, excluding
+  unrelated remote notes. Sync refreshes old candidate lists and clears identity
+  conflicts when a unique counterpart can be identified again.
+- Preserve pre-existing duplicate remote versions during import while retaining
+  checks for concurrent versions and recovering recorded decisions after interruption.
+- Refresh vulnerable locked runtime and development dependencies required by the
+  repository's security checks.
+
 ## [0.1.0] - 2026-10-10
 
 ### Added

@@ -42,6 +42,8 @@ directories for an initialized workspace. Global options precede the command.
 - `sync` reconciles both directions, including three-way merges.
 - `--dry-run` on these commands reads and plans without writing local or remote data.
 - `resolve FILE` uploads an edited conflict file after checking the latest remote version.
+- `resolve --keep-local FILE` resolves uncertain identity by uploading a separate new note.
+- `resolve --accept-remote-deletion FILE` confirms no remote note belongs to the file and deletes it locally.
 - `link FILE --remote-uid UID` explicitly associates a tracked file with a remote note.
 
 Directional commands defer merges requiring writes to both sides; use `sync` for
@@ -94,11 +96,26 @@ The built-in Git adapter also accepts Git's positive conflict counts up to 127.
 Timeouts, invalid UTF-8, missing executables and other exit codes stop the operation
 without uploading. Interactive tools require a noninteractive wrapper.
 
+Sync compares current local and remote canonical text against `base_text`, the
+last shared version saved in state (`base_hash` is its SHA-256 digest). One-sided
+changes are propagated. Identical changes on both sides advance the base. Different
+changes on both sides trigger a three-way merge; clean merges are saved locally
+and uploaded automatically. There is no "newest timestamp wins" rule. `pull` and
+`push` defer these merges; `sync --dry-run` only plans them.
+
 Unresolved merges create identical marked copies in the tracked file and a
-`.remote-conflict.txt` companion. The remote stays unchanged. Edit the tracked
-file, remove all conflict markers, then run `resolve FILE`. Further remote edits
-are merged against the remote version observed at conflict creation. Companions
-are excluded from note discovery and removed after successful resolution.
+`.remote-conflict.txt` companion. State retains the original inputs in
+`conflict.base`, `conflict.local`, and `conflict.remote`. The remote stays unchanged.
+Edit the tracked file, remove all conflict markers, then run
+`appletextnotes resolve FILE`.
+`sync`, `pull`, and `push` print one shell-quoted resolve command per recorded
+text or deletion conflict, including on repeat runs. Commands include the workspace
+and any explicit `--env-file`; reuse the same connection settings when resolving.
+Hints go to stderr, preserving JSON on stdout. Dry runs omit resolve commands
+because planned conflicts have not been recorded yet.
+Further remote edits are merged against the remote version observed at conflict
+creation. Companions are excluded from note discovery and removed after successful
+resolution. Repeated syncs preserve in-progress edits until you explicitly resolve.
 Edit-versus-delete conflicts also preserve both observations. Saving a resolved
 file and running `resolve` chooses to retain that note.
 
@@ -108,9 +125,47 @@ Clients that replace both UUID and content can require explicit linking; ambiguo
 remote additions are held for review rather than causing local deletions. Use a
 read-only IMAP client to inspect UIDs when linking.
 
+For identity conflicts, sync prints copyable commands for these choices:
+
+- **Keep the local file:** `appletextnotes resolve --keep-local FILE` uploads its
+  current text as a separate new note with fresh identifiers. Existing remote
+  notes stay unchanged. If an unrecognized counterpart still exists, both notes
+  will remain.
+- **Accept the remote deletion:**
+  `appletextnotes resolve --accept-remote-deletion FILE` confirms none of the remote
+  notes belongs to this file, removes the local file and records a tombstone.
+  It does not delete any remote messages.
+- **Associate a known counterpart:** `appletextnotes link FILE --remote-uid UID`
+  associates the file with a remote note you have identified. Run sync afterward
+  to reconcile the content.
+
+Candidates listed in state and sync hints share an Apple UUID, Message-ID, or
+exact saved base content with the file. Other unmatched messages are not listed
+as candidates. An empty candidate list means no such evidence was found, not that
+remote deletion is certain: some clients change both identity headers and text.
+Sync refreshes existing identity conflicts and clears them automatically if a
+unique counterpart can be identified again.
+
+The explicit resolve choices recheck the mailbox and refuse if the counterpart
+can now be identified; run sync to review it. Deletion also rechecks local content
+and remote observations before removing the file. Operation intents preserve the
+choice and observations for recovery after interruption.
+
+Unmatched remote messages that already share an Apple UUID can be imported as
+separate files, preserving each version without selecting a winner. Downloads
+record these observations; a further unexpected version still stops the operation.
+Uploads and remote deletions retain their duplicate-version checks.
+
 Durable metadata lives solely in `.appletextnotes/state.json`, including merge bases,
 identity evidence, conflicts, completed tombstones, operation intents and recovery
 checkpoints. Atomic replacements and a transient directory lock protect writes.
+There are no per-note modification timestamps in state: local mtimes and remote
+message dates do not drive change detection or conflict resolution. Outgoing IMAP
+messages have a `Date` header, but it is not stored as a note timestamp in state.
+The workspace-level `last_successful_sync` is an ISO 8601 UTC timestamp updated
+after a non-dry-run `sync`, `pull`, or `push` completes without conflicts. It starts
+as `null` and remains unchanged on conflicts, errors, and dry runs; it is diagnostic
+metadata, not a basis for deciding which content to keep.
 Symlinks and workspace escapes are rejected. Credentials are not stored in state.
 The state file **does contain note content**; protect and back it up with your files.
 Do not reuse a workspace with a different account, mailbox or transport identity.

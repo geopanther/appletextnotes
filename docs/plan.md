@@ -150,6 +150,12 @@ ImapNotes3 can replace both the IMAP UID and note UUID when editing. Track ident
 Never match solely by title or timestamp. Treat unmatched simultaneous disappearances and additions as identity ambiguity rather than automatically deleting notes.
 
 Provide `link <file> --remote-uid <uid>` for explicit association.
+For uncertain identity with no known counterpart, provide explicit
+`resolve --keep-local <file>` to upload a separate note and
+`resolve --accept-remote-deletion <file>` to remove the local file without touching
+remote messages. List only candidates sharing saved identifiers or exact base
+content; other additions still block automatic deletion. Refresh existing identity
+conflicts and clear them if a unique counterpart can be identified again.
 
 A UIDVALIDITY reset triggers a full inventory while preserving local edits and merge bases. Missing previously synchronized mailboxes produce errors; only initialization with `--create-folder` creates one.
 
@@ -167,7 +173,7 @@ A UIDVALIDITY reset triggers a full inventory while preserving local edits and m
 | One side deleted, counterpart unchanged | Propagate deletion                           |
 | One side deleted, counterpart edited    | Preserve content and record conflict         |
 | Both deleted                            | Retain completed tombstone                   |
-| Identity uncertain                      | Preserve versions and require linking        |
+| Identity uncertain                      | Preserve versions; require explicit choice   |
 
 For unresolved text conflicts, write identical marked output to the tracked file and a `.remote-conflict.txt` companion. Preserve base and original inputs in state. Exclude companions from new-note discovery.
 

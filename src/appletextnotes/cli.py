@@ -2,6 +2,7 @@
 
 import argparse
 import getpass
+import shlex
 import sys
 import warnings
 from pathlib import Path
@@ -42,6 +43,17 @@ def parser() -> argparse.ArgumentParser:
         command.add_argument("--dry-run", action="store_true")
     resolve = commands.add_parser("resolve")
     resolve.add_argument("file")
+    resolution = resolve.add_mutually_exclusive_group()
+    resolution.add_argument(
+        "--keep-local",
+        action="store_true",
+        help="Resolve uncertain identity by uploading the local file as a separate new note.",
+    )
+    resolution.add_argument(
+        "--accept-remote-deletion",
+        action="store_true",
+        help="Confirm no remote note belongs to this file and delete the local file.",
+    )
     link = commands.add_parser("link")
     link.add_argument("file")
     link.add_argument("--remote-uid", type=int, required=True)
@@ -64,6 +76,55 @@ def prompt_password() -> SecretStr:
         raise ValueError(
             "Unable to read IMAP password interactively; set APPLETEXTNOTES_IMAP_PASSWORD."
         ) from error
+
+
+def print_conflict_commands(store: Storage, env_file: Path | None) -> None:
+    argv = ["appletextnotes", "--workspace", str(store.root)]
+    if env_file is not None:
+        argv.extend(["--env-file", str(env_file.resolve())])
+    for note in sorted(store.load().notes.values(), key=lambda note: note.path):
+        if note.deleted or note.conflict is None:
+            continue
+        if note.conflict.kind == "identity":
+            print(
+                f"{note.path!r}: No remote counterpart could be identified reliably.",
+                file=sys.stderr,
+            )
+            for remote in note.conflict.candidates:
+                title = remote.text.split("\n", 1)[0]
+                print(
+                    f"Possible match with shared identifiers or saved content: "
+                    f"UID {remote.uid}, title {title!r}. Link only if it is the same note:",
+                    file=sys.stderr,
+                )
+                print(
+                    shlex.join([*argv, "link", "--remote-uid", str(remote.uid), "--", note.path]),
+                    file=sys.stderr,
+                )
+            if not note.conflict.candidates:
+                print(
+                    "No remote candidates share the saved identifiers or content.", file=sys.stderr
+                )
+            if store.read(note.path) is not None:
+                print("To keep this file and upload it as a separate new note:", file=sys.stderr)
+                print(
+                    shlex.join([*argv, "resolve", "--keep-local", "--", note.path]),
+                    file=sys.stderr,
+                )
+            print(
+                "Or, to confirm its remote counterpart is gone and delete the local file:",
+                file=sys.stderr,
+            )
+            print(
+                shlex.join([*argv, "resolve", "--accept-remote-deletion", "--", note.path]),
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"After editing {note.path!r} and removing all conflict markers, run:",
+                file=sys.stderr,
+            )
+            print(shlex.join([*argv, "resolve", "--", note.path]), file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -130,11 +191,17 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command in {"sync", "pull", "push"}:
             result = engine.sync(mode=args.command, dry_run=args.dry_run)
             print(result.model_dump_json(indent=2))
+            if result.conflicts and not args.dry_run:
+                print_conflict_commands(store, args.env_file)
             return 3 if result.conflicts else 0
         elif args.command == "link":
             engine.link(args.file, args.remote_uid)
         else:
-            engine.resolve(args.file)
+            engine.resolve(
+                args.file,
+                keep_local=args.keep_local,
+                accept_remote_deletion=args.accept_remote_deletion,
+            )
             if any(n.conflict for n in store.load().notes.values()):
                 return 3
         return 0
