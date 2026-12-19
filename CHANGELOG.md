@@ -17,12 +17,14 @@ changes under Unreleased until a final release is prepared.
 
 ### Added
 
-- macOS `init` installs a per-workspace user launch agent from a packaged plist
-  template. It reconciles remote changes every ten minutes and watches `.txt`
-  contents every two seconds to sync local changes, using the existing conflict
-  protection. `init --no-launch-agent` skips installation; Linux remains supported.
-- Foreground `watch` command with noninteractive credential loading, failure
-  retries and content checks that ignore metadata and conflict companions.
+- macOS `init` installs per-workspace GUI launch agents from packaged plist
+  templates. A remote agent pulls every ten minutes; a local agent uses native
+  `WatchPaths` to sync `.txt` changes with the existing conflict protection.
+  `init --no-launch-agent` skips installation; Linux remains supported.
+- One-shot `auto-sync` command (`watch` alias) with noninteractive credential
+  loading and content checks that ignore metadata and conflict companions.
+- `--non-interactive` disables password prompts for ordinary network commands,
+  including the remote agent's scheduled `pull`.
 - Repeatable initialization preserves workspace state while refreshing or
   retrying agent installation. Background passwords stay out of agent plists.
 - Sync, pull, and push print copyable commands for each recorded conflict, with
@@ -34,6 +36,8 @@ changes under Unreleased until a final release is prepared.
 
 ### Fixed
 
+- Replace the two-second local polling loop with native launchd path triggers.
+  The remote timer only pulls; local uploads are triggered by path changes.
 - Identity candidates require shared identifiers or saved content, excluding
   unrelated remote notes. Sync refreshes old candidate lists and clears identity
   conflicts when a unique counterpart can be identified again.
