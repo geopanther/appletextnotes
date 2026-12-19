@@ -62,3 +62,8 @@ legacy dependency pin. Run the pre-push checks before requesting review.
 Use concise imperative commit subjects and keep related changes together. Add
 user-facing changes under `## Unreleased` in `CHANGELOG.md`. Do not publish or
 change versions as part of a routine feature PR. See [releasing](docs/releasing.md).
+
+Development and release conventions are adapted from
+[mdfluence](https://github.com/geopanther/mdfluence). Apple note headers and
+replacement identity behavior were inspected in
+[ImapNotes3](https://github.com/niendo1/ImapNotes3).
