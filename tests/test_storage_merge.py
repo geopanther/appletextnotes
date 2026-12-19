@@ -66,10 +66,17 @@ def test_atomic_failure_preserves_old(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("text", ["", "../../bad:<>/\\\0", "同名", "A" * 1000])
 def test_filenames(text):
-    name = filename(text, "id")
-    assert name.endswith("--id.txt")
+    name = filename(text)
+    assert name.endswith(".txt")
     assert "/" not in name and "\\" not in name and len(name.encode()) <= 240
-    assert filename(text, "other") != name
+
+
+def test_filename_collisions_and_reserved_names():
+    assert filename("Title\nbody") == "Title.txt"
+    assert filename("Title", ["title.txt", "Title (2).txt"]) == "Title (3).txt"
+    assert filename("Title", ["TITLE.remote-conflict.txt"]) == "Title (2).txt"
+    assert filename("Title.remote-conflict") == "Title.remote-conflict (2).txt"
+    assert filename("") == "Untitled.txt"
 
 
 def test_git_clean_and_conflicted(tmp_path):

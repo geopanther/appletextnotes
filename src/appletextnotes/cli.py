@@ -23,7 +23,11 @@ def parser() -> argparse.ArgumentParser:
     )
     root.add_argument("--version", action="version", version=__version__)
     root.add_argument("--workspace", type=Path, default=Path.cwd())
-    root.add_argument("--env-file", type=Path, help="Optional dotenv file (default: .env).")
+    root.add_argument(
+        "--env-file",
+        type=Path,
+        help="Dotenv override (default: workspace and current-directory .env).",
+    )
     root.add_argument("--imap-server")
     root.add_argument("--imap-username")
     root.add_argument("--imap-folder")
@@ -169,8 +173,11 @@ def main(argv: list[str] | None = None) -> int:
             for key, value in vars(args).items()
             if key in Settings.model_fields and value is not None
         }
-        if args.env_file is not None:
-            values["_env_file"] = args.env_file
+        values["_env_file"] = (
+            args.env_file
+            if args.env_file is not None
+            else (store.root / ".env", Path.cwd() / ".env")
+        )
         try:
             settings = Settings(**values)
             if settings.imap_server and settings.imap_username and settings.imap_password is None:

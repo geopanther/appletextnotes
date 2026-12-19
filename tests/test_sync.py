@@ -49,7 +49,7 @@ def test_import_and_plaintext_upload(setup):
     store.write(record.path, "New title\n    Body\n")
     engine.sync()
     record = tracked(store)
-    assert record.path.startswith("Title--")
+    assert record.path == "Title.txt"
     assert record.uid != uid
     remote = server.client().inventory()
     assert len(remote) == 1
@@ -68,6 +68,54 @@ def test_new_local_and_multiple_notes(setup):
     assert len(store.load().notes) == 2
     assert len(server.client().inventory()) == 2
     assert store.read("mine.txt") == "Local\nbody"
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_import_duplicate_titles_and_existing_paths(setup, dry_run):
+    server, store, engine = setup
+    store.write("title.txt", "Local\nkeep me")
+    (store.root / "Title (2).txt").mkdir()
+    store.write("Title (3).remote-conflict.txt", "Existing conflict")
+    for text in ["Title\nfirst", "Title\nsecond", "TITLE\nthird"]:
+        add(server, text)
+    result = engine.sync(mode="pull", dry_run=dry_run)
+    paths = [op.path for op in result.operations if op.action == "download"]
+    assert paths == ["Title (4).txt", "Title (5).txt", "TITLE (6).txt"]
+    assert store.read("title.txt") == "Local\nkeep me"
+    assert store.read("Title (3).remote-conflict.txt") == "Existing conflict"
+    if dry_run:
+        assert not store.load().notes
+        assert not store.path(paths[0]).exists()
+    else:
+        state = store.load()
+        assert len(state.notes) == 3
+        for note in state.notes.values():
+            assert note.local_id not in note.path
+            assert note.message_id is not None
+            assert store.read(note.path) == note.base_text
+        assert not server.counts["append"]
+
+
+def test_import_preserves_legacy_mapping_and_tombstone_paths(setup):
+    from appletextnotes.models import NoteRecord
+
+    server, store, engine = setup
+    uid = add(server, "Title\noriginal")
+    remote = decode_note(uid, server.boxes["Notes"][uid][0])
+    record = NoteRecord(local_id="legacy", path="Title--legacy.txt")
+    record.advance(remote.text, remote)
+    state = store.load()
+    state.notes[record.local_id] = record
+    state.notes["deleted"] = NoteRecord(local_id="deleted", path="Title.txt", deleted=True)
+    store.save(state)
+    store.write(record.path, remote.text)
+    add(server, "Title\nnew")
+    engine.sync(mode="pull")
+    state = store.load()
+    assert state.notes["legacy"].path == "Title--legacy.txt"
+    imported = next(n for n in state.notes.values() if n.local_id not in {"legacy", "deleted"})
+    assert imported.path == "Title (2).txt"
+    assert store.read(record.path) == remote.text
 
 
 def test_remote_edit_identity_reset_and_identical_edits(setup):

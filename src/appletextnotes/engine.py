@@ -330,9 +330,13 @@ class SyncEngine:
 
     def _new_record(self, state: State, text: str, *, path: str | None = None) -> NoteRecord:
         local_id = uuid4().hex
-        name = path or filename(text, local_id)
-        if self.store.path(name).exists() and path is None:
-            raise SyncError("generated note filename already exists")
+        if path is None:
+            occupied = {entry.name for entry in self.store.root.iterdir()}
+            for record in state.notes.values():
+                occupied.update((record.path, record.companion))
+            name = filename(text, occupied)
+        else:
+            name = path
         note = NoteRecord(local_id=local_id, path=name)
         state.notes[local_id] = note
         return note

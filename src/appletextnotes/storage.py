@@ -4,7 +4,7 @@ import fcntl
 import os
 import re
 import tempfile
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -18,11 +18,21 @@ class StorageError(Exception):
     pass
 
 
-def filename(text: str, local_id: str) -> str:
+def filename(text: str, occupied: Iterable[str] = ()) -> str:
     clean = re.sub(r"[^\w .-]", "_", title(text), flags=re.UNICODE).strip(" .") or "Untitled"
     while len(clean.encode("utf-8")) > 180:
         clean = clean[:-1]
-    return f"{clean}--{local_id}.txt"
+    taken = {path.casefold() for path in occupied}
+    name = f"{clean}.txt"
+    number = 2
+    while (
+        name.casefold() in taken
+        or name.removesuffix(".txt").casefold() + ".remote-conflict.txt" in taken
+        or name.casefold().endswith(".remote-conflict.txt")
+    ):
+        name = f"{clean} ({number}).txt"
+        number += 1
+    return name
 
 
 class Storage:

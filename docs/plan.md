@@ -105,7 +105,7 @@ Return a Pydantic `MergeResult` containing outcome, resulting text, and sanitize
 
 ### Workspace and state
 
-Store notes as `<sanitized-title>--<local-id>.txt`, with a permanent local ID independent of remote identifiers. The first line controls the remote title; filenames remain stable after creation.
+Store notes as `<sanitized-title>.txt`, using numeric suffixes for case-insensitive collisions. Keep permanent local and remote identifiers only in state JSON. The first line controls the remote title; filenames remain stable after creation, including legacy names.
 
 Human-readable state contains:
 

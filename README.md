@@ -12,9 +12,11 @@ uv tool install appletextnotes
 appletextnotes --help
 ```
 
-Set connection settings in your environment or an optional `.env` in the current
-working directory. Explicit command-line settings take precedence over environment
-variables, which take precedence over `.env`. Passwords have no CLI argument.
+Set connection settings in your environment or an optional `.env` in the workspace
+or current working directory. Explicit command-line settings take precedence over
+environment variables, followed by the current directory's `.env`, then the
+workspace's `.env`. `--env-file PATH` replaces both default dotenv files. Passwords
+have no CLI argument.
 If `APPLETEXTNOTES_IMAP_PASSWORD` is unset, network commands prompt for it with input
 hidden. The entered password is used only for that invocation and is never saved.
 Set the variable for unattended commands. An explicitly empty password is invalid.
@@ -52,9 +54,12 @@ for operational errors, `2` for invalid configuration/input, and `3` for conflic
 or uncertain identity. `status --json` reports persisted state, including pending
 operations and original conflict versions. Text status also compares local files.
 
-Each note's first line is its title. Imported names have a permanent local ID:
-`Title--id.txt`. Title edits do not rename files. Create new notes as `.txt` files
-in the workspace root. Files are compared by content, independently of mtimes.
+Each note's first line is its title. Imported names use `Title.txt`, with numeric
+suffixes such as `Title (2).txt` for duplicate titles or occupied names (ignoring
+case). Identifiers live only in `.appletextnotes/state.json`. Title edits do not
+rename files; existing tracked filenames, including older ID suffixes, remain
+valid. Create new notes as `.txt` files in the workspace root. Files are compared
+by content, independently of mtimes.
 Deletion is a synchronization action: use a dry run to review it.
 
 All incoming HTML becomes plain text before comparison, storage, or merging.

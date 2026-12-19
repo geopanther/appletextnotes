@@ -5,6 +5,13 @@ changes under Unreleased until a final release is prepared.
 
 ## Unreleased
 
+### Changed
+
+- Imported note filenames use titles without IDs, with numeric suffixes for
+  collisions. Local and remote identifiers remain in sync state JSON.
+- Load the workspace's `.env` when selecting or discovering a workspace, with
+  current-directory dotenv, environment and CLI settings taking precedence.
+
 ### Added
 
 - Sync, pull, and push print copyable commands for each recorded conflict, with
