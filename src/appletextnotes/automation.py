@@ -1,48 +1,47 @@
-"""Content polling for local notes and periodic remote reconciliation."""
+"""One-shot unattended sync for launchd filesystem triggers."""
 
 import hashlib
-import sys
-import time
 from collections.abc import Callable
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from appletextnotes.storage import Storage, StorageError
 
-POLL_SECONDS = 2
-REMOTE_SECONDS = 600
-RETRY_SECONDS = 30
+
+class Checkpoint(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    notes: dict[str, str] = Field(default_factory=dict)
 
 
-def snapshot(store: Storage) -> dict[str, bytes]:
+def snapshot(store: Storage) -> dict[str, str]:
     result = {}
     for name in store.discover():
         try:
-            result[name] = hashlib.sha256(store.path(name).read_bytes()).digest()
+            result[name] = hashlib.sha256(store.path(name).read_bytes()).hexdigest()
         except FileNotFoundError:
             # Editors can replace or remove files between discovery and reading.
             continue
     return result
 
 
-def watch(store: Storage, synchronize: Callable[[], int]) -> int:
-    previous: dict[str, bytes] = {}
-    remote_due = 0.0
-    retry_due = float("inf")
+def run_once(store: Storage, synchronize: Callable[[], int]) -> int:
+    checkpoint_path = store.meta / "agent-checkpoint.json"
+    if checkpoint_path.is_symlink():
+        raise StorageError("agent checkpoint symlinks are not allowed")
     try:
-        while True:
-            try:
-                current = snapshot(store)
-            except OSError, StorageError:
-                print("Unable to read notes; retrying shortly.", file=sys.stderr, flush=True)
-                time.sleep(POLL_SECONDS)
-                continue
-            now = time.monotonic()
-            if current != previous or now >= min(remote_due, retry_due):
-                status = synchronize()
-                # Save the pre-sync view so edits made during sync are seen next time.
-                previous = current
-                if now >= remote_due:
-                    remote_due = now + REMOTE_SECONDS
-                retry_due = now + RETRY_SECONDS if status not in (0, 3) else float("inf")
-            time.sleep(POLL_SECONDS)
-    except KeyboardInterrupt:
+        previous = Checkpoint.model_validate_json(checkpoint_path.read_bytes())
+    except FileNotFoundError, ValidationError:
+        # This is only an optimization cache, never synchronization state.
+        previous = None
+    current = snapshot(store)
+    if previous is not None and current == previous.notes:
         return 0
+    status = synchronize()
+    if status in (0, 3):
+        checkpoint = Checkpoint(
+            # Retain the pre-sync view so edits made during sync remain detectable.
+            notes=current,
+        )
+        store._atomic(checkpoint_path, checkpoint.model_dump_json(indent=2) + "\n")
+    return status

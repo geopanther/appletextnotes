@@ -11,7 +11,7 @@ from pydantic import SecretStr, ValidationError
 from pydantic_settings import SettingsError
 
 from appletextnotes import __version__
-from appletextnotes.automation import watch
+from appletextnotes.automation import run_once
 from appletextnotes.engine import SyncEngine, SyncError
 from appletextnotes.launchagent import LaunchAgentError, install_launch_agent
 from appletextnotes.settings import Settings
@@ -25,6 +25,7 @@ def parser() -> argparse.ArgumentParser:
     )
     root.add_argument("--version", action="version", version=__version__)
     root.add_argument("--workspace", type=Path, default=Path.cwd())
+    root.add_argument("--non-interactive", action="store_true", help="Never prompt for a password.")
     root.add_argument(
         "--env-file",
         type=Path,
@@ -43,7 +44,9 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument(
         "--no-launch-agent", action="store_true", help="Skip macOS background sync installation."
     )
-    commands.add_parser("watch", help="Watch local notes and sync the remote every ten minutes.")
+    commands.add_parser(
+        "auto-sync", aliases=["watch"], help="Run one unattended sync for a launchd trigger."
+    )
     status = commands.add_parser(
         "status", help="Read local synchronization state without connecting."
     )
@@ -149,10 +152,14 @@ def main(argv: list[str] | None = None, *, interactive: bool = True) -> int:
     try:
         root = args.workspace if args.command == "init" else discover(args.workspace)
         store = Storage(root)
-        if args.command == "watch":
+        if args.command in {"auto-sync", "watch"}:
             store.load()
-            sync_argv = [*(sys.argv[1:] if argv is None else argv)[:-1], "sync"]
-            return watch(store, lambda: main(sync_argv, interactive=False))
+            original_argv = sys.argv[1:] if argv is None else argv
+            command_index = max(
+                index for index, argument in enumerate(original_argv) if argument == args.command
+            )
+            sync_argv = [*original_argv[:command_index], "sync"]
+            return run_once(store, lambda: main(sync_argv, interactive=False))
         if args.command == "status":
             state = store.load()
             if args.json:
@@ -192,6 +199,7 @@ def main(argv: list[str] | None = None, *, interactive: bool = True) -> int:
             settings = Settings(**values)
             if (
                 interactive
+                and not args.non_interactive
                 and settings.imap_server
                 and settings.imap_username
                 and settings.imap_password is None
@@ -223,7 +231,8 @@ def main(argv: list[str] | None = None, *, interactive: bool = True) -> int:
             if not args.no_launch_agent:
                 installed = install_launch_agent(store, settings, args.env_file)
                 if installed is not None:
-                    print(f"Installed launch agent: {installed}")
+                    for path in installed:
+                        print(f"Installed launch agent: {path}")
                     print(
                         "Background sync needs APPLETEXTNOTES_IMAP_PASSWORD in a dotenv file "
                         "or the user launchd environment; prompted passwords are not saved."
