@@ -7,6 +7,8 @@ changes under Unreleased until a final release is prepared.
 
 ### Changed
 
+- Shorten the README into a practical user guide, with detailed commands,
+  configuration, and troubleshooting in a linked reference.
 - Imported note filenames match `[a-z0-9_-]+\.txt`, using lowercase ASCII titles
   without IDs and hyphenated numeric suffixes for collisions. Local and remote
   identifiers remain in sync state JSON.
