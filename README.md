@@ -54,10 +54,13 @@ for operational errors, `2` for invalid configuration/input, and `3` for conflic
 or uncertain identity. `status --json` reports persisted state, including pending
 operations and original conflict versions. Text status also compares local files.
 
-Each note's first line is its title. Imported names use `Title.txt`, with numeric
-suffixes such as `Title (2).txt` for duplicate titles or occupied names (ignoring
-case). Identifiers live only in `.appletextnotes/state.json`. Title edits do not
-rename files; existing tracked filenames, including older ID suffixes, remain
+Each note's first line is its title. Imported filenames match `[a-z0-9_-]+\.txt`,
+such as `meeting-notes.txt`, with numeric suffixes such as `meeting-notes-2.txt`
+for duplicate titles or occupied names (ignoring case). Titles are converted to
+lowercase ASCII, with accents removed and punctuation or whitespace replaced by
+hyphens. Titles without usable characters use `untitled.txt`. Identifiers live
+only in `.appletextnotes/state.json`. Title edits do not rename files; existing
+tracked filenames, including older ID suffixes, remain
 valid. Create new notes as `.txt` files in the workspace root. Files are compared
 by content, independently of mtimes.
 Deletion is a synchronization action: use a dry run to review it.
@@ -109,7 +112,9 @@ and uploaded automatically. There is no "newest timestamp wins" rule. `pull` and
 `push` defer these merges; `sync --dry-run` only plans them.
 
 Unresolved merges create identical marked copies in the tracked file and a
-`.remote-conflict.txt` companion. State retains the original inputs in
+`_remote-conflict.txt` companion. This suffix is reserved for conflict copies;
+legacy `.remote-conflict.txt` copies remain excluded from note discovery and are
+removed on resolution. State retains the original inputs in
 `conflict.base`, `conflict.local`, and `conflict.remote`. The remote stays unchanged.
 Edit the tracked file, remove all conflict markers, then run
 `appletextnotes resolve FILE`.

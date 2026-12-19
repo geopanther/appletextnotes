@@ -7,8 +7,11 @@ changes under Unreleased until a final release is prepared.
 
 ### Changed
 
-- Imported note filenames use titles without IDs, with numeric suffixes for
-  collisions. Local and remote identifiers remain in sync state JSON.
+- Imported note filenames match `[a-z0-9_-]+\.txt`, using lowercase ASCII titles
+  without IDs and hyphenated numeric suffixes for collisions. Local and remote
+  identifiers remain in sync state JSON.
+- Conflict companions use `_remote-conflict.txt` to follow the same filename rule;
+  legacy `.remote-conflict.txt` copies remain excluded and are removed on resolution.
 - Load the workspace's `.env` when selecting or discovering a workspace, with
   current-directory dotenv, environment and CLI settings taking precedence.
 

@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 
 import pytest
@@ -46,6 +47,7 @@ def test_lock_paths_and_cleanup(tmp_path):
     assert store.read("absent.txt") is None
     assert store.discover() == ["good.txt"]
     store.write("good.remote-conflict.txt", "conflict")
+    store.write("good_remote-conflict.txt", "conflict")
     assert store.discover() == ["good.txt"]
 
 
@@ -64,19 +66,36 @@ def test_atomic_failure_preserves_old(tmp_path, monkeypatch):
     assert list(store.meta.iterdir()) == [store.state_path]
 
 
-@pytest.mark.parametrize("text", ["", "../../bad:<>/\\\0", "同名", "A" * 1000])
+@pytest.mark.parametrize("text", ["", "../../bad:<>/\\\0", "同名", "A" * 1000, "é" * 1000])
 def test_filenames(text):
     name = filename(text)
-    assert name.endswith(".txt")
-    assert "/" not in name and "\\" not in name and len(name.encode()) <= 240
+    assert re.fullmatch(r"[a-z0-9_-]+\.txt", name)
+    assert len(name.encode()) <= 240
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Meeting Notes\nbody", "meeting-notes.txt"),
+        ("Über Café 123", "uber-cafe-123.txt"),
+        ("A_B-C", "a_b-c.txt"),
+        ("a.b / c!", "a-b-c.txt"),
+        ("同名", "untitled.txt"),
+        ("😀 !!!", "untitled.txt"),
+        ("__---", "untitled.txt"),
+    ],
+)
+def test_filename_sanitization(text, expected):
+    assert filename(text) == expected
 
 
 def test_filename_collisions_and_reserved_names():
-    assert filename("Title\nbody") == "Title.txt"
-    assert filename("Title", ["title.txt", "Title (2).txt"]) == "Title (3).txt"
-    assert filename("Title", ["TITLE.remote-conflict.txt"]) == "Title (2).txt"
-    assert filename("Title.remote-conflict") == "Title.remote-conflict (2).txt"
-    assert filename("") == "Untitled.txt"
+    assert filename("Title\nbody") == "title.txt"
+    assert filename("Title", ["TITLE.txt", "title-2.txt"]) == "title-3.txt"
+    assert filename("Title", ["TITLE.remote-conflict.txt"]) == "title-2.txt"
+    assert filename("Title", ["TITLE_remote-conflict.txt"]) == "title-2.txt"
+    assert filename("Title_remote-conflict") == "title_remote-conflict-2.txt"
+    assert filename("") == "untitled.txt"
 
 
 def test_git_clean_and_conflicted(tmp_path):

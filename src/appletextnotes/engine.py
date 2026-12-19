@@ -15,6 +15,7 @@ from appletextnotes.models import (
     State,
     StructuredError,
     SyncResult,
+    conflict_paths,
 )
 from appletextnotes.planner import decide
 from appletextnotes.settings import Settings
@@ -333,7 +334,7 @@ class SyncEngine:
         if path is None:
             occupied = {entry.name for entry in self.store.root.iterdir()}
             for record in state.notes.values():
-                occupied.update((record.path, record.companion))
+                occupied.update((record.path, *conflict_paths(record.path)))
             name = filename(text, occupied)
         else:
             name = path
@@ -484,6 +485,12 @@ class SyncEngine:
         if current != op.remote_before:
             raise SyncError("remote version changed during synchronization; inspect pending state")
 
+    def _remove_companions(self, state: State, note: NoteRecord) -> None:
+        tracked = {record.path.casefold() for record in state.notes.values()}
+        for path in conflict_paths(note.path):
+            if path.casefold() not in tracked:
+                self.store.remove(path)
+
     def _execute(self, state: State, op: PendingOperation) -> None:
         note = state.notes[op.note_id]
         inventory = self._refresh(state, op)
@@ -541,7 +548,7 @@ class SyncEngine:
             note.advance(op.text, replacement)
             note.deleted = False
             if note.conflict:
-                self.store.remove(note.companion)
+                self._remove_companions(state, note)
                 note.conflict = None
         elif op.action in {"download", "delete_local", "conflict"}:
             if op.remote_before is None:
@@ -554,11 +561,24 @@ class SyncEngine:
                     self.store.remove(note.path)
                 note.deleted = True
                 if note.conflict:
-                    self.store.remove(note.companion)
+                    self._remove_companions(state, note)
                     note.conflict = None
             else:
                 self._check_local(note, op, allow_result=True)
                 assert op.text is not None
+                if op.action == "conflict":
+                    if any(
+                        record.path.casefold() == note.companion.casefold()
+                        for record in state.notes.values()
+                    ):
+                        raise SyncError("conflict companion filename is already tracked")
+                    if note.conflict is None and self.store.read(note.companion) not in (
+                        None,
+                        op.text,
+                    ):
+                        raise SyncError(
+                            "conflict companion file already exists; originals retained"
+                        )
                 self.store.write(note.path, op.text)
                 if op.action == "conflict":
                     self.store.write(note.companion, op.text)

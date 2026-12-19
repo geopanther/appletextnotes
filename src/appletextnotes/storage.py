@@ -7,10 +7,11 @@ import tempfile
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from pathlib import Path
+from unicodedata import normalize
 
 from pydantic import ValidationError
 
-from appletextnotes.models import State, safe_relative
+from appletextnotes.models import CONFLICT_SUFFIXES, State, conflict_paths, safe_relative
 from appletextnotes.text import title
 
 
@@ -19,18 +20,18 @@ class StorageError(Exception):
 
 
 def filename(text: str, occupied: Iterable[str] = ()) -> str:
-    clean = re.sub(r"[^\w .-]", "_", title(text), flags=re.UNICODE).strip(" .") or "Untitled"
-    while len(clean.encode("utf-8")) > 180:
-        clean = clean[:-1]
+    ascii_title = normalize("NFKD", title(text)).encode("ascii", "ignore").decode("ascii")
+    clean = re.sub(r"[^a-z0-9_-]+", "-", ascii_title.lower()).strip("-_") or "untitled"
+    clean = clean[:180].rstrip("-_")
     taken = {path.casefold() for path in occupied}
     name = f"{clean}.txt"
     number = 2
     while (
         name.casefold() in taken
-        or name.removesuffix(".txt").casefold() + ".remote-conflict.txt" in taken
-        or name.casefold().endswith(".remote-conflict.txt")
+        or any(path.casefold() in taken for path in conflict_paths(name))
+        or name.endswith(CONFLICT_SUFFIXES)
     ):
-        name = f"{clean} ({number}).txt"
+        name = f"{clean}-{number}.txt"
         number += 1
     return name
 
@@ -129,5 +130,5 @@ class Storage:
         return sorted(
             path.name
             for path in self.root.glob("*.txt")
-            if not path.name.endswith(".remote-conflict.txt")
+            if not path.name.casefold().endswith(CONFLICT_SUFFIXES)
         )

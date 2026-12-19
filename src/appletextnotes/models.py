@@ -6,6 +6,12 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+CONFLICT_SUFFIXES = ("_remote-conflict.txt", ".remote-conflict.txt")
+
+
+def conflict_paths(path: str) -> tuple[str, ...]:
+    return tuple(path.removesuffix(".txt") + suffix for suffix in CONFLICT_SUFFIXES)
+
 
 def digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -88,7 +94,7 @@ class NoteRecord(Model):
 
     @property
     def companion(self) -> str:
-        return self.path.removesuffix(".txt") + ".remote-conflict.txt"
+        return conflict_paths(self.path)[0]
 
     def advance(self, text: str, remote: RemoteNote | None = None) -> None:
         self.base_text = text

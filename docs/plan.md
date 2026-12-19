@@ -105,7 +105,7 @@ Return a Pydantic `MergeResult` containing outcome, resulting text, and sanitize
 
 ### Workspace and state
 
-Store notes as `<sanitized-title>.txt`, using numeric suffixes for case-insensitive collisions. Keep permanent local and remote identifiers only in state JSON. The first line controls the remote title; filenames remain stable after creation, including legacy names.
+Store imported notes as lowercase ASCII filenames matching `[a-z0-9_-]+\.txt`, using hyphenated numeric suffixes for case-insensitive collisions. Keep permanent local and remote identifiers only in state JSON. The first line controls the remote title; filenames remain stable after creation, including legacy names.
 
 Human-readable state contains:
 
@@ -175,7 +175,7 @@ A UIDVALIDITY reset triggers a full inventory while preserving local edits and m
 | Both deleted                            | Retain completed tombstone                   |
 | Identity uncertain                      | Preserve versions; require explicit choice   |
 
-For unresolved text conflicts, write identical marked output to the tracked file and a `.remote-conflict.txt` companion. Preserve base and original inputs in state. Exclude companions from new-note discovery.
+For unresolved text conflicts, write identical marked output to the tracked file and a `_remote-conflict.txt` companion. Preserve base and original inputs in state. Exclude both current and legacy `.remote-conflict.txt` companions from new-note discovery, and remove both on resolution.
 
 `resolve <file>` requires removal of conflict markers and rechecks the remote version. If it changed again, merge against that version. Remove companions only after successful resolution.
 
