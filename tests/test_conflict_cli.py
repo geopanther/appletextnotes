@@ -72,8 +72,19 @@ def test_printed_commands_resolve_new_and_existing_conflicts(
 
 
 @pytest.mark.parametrize("choice", ["--keep-local", "--accept-remote-deletion"])
-def test_identity_conflicts_print_executable_choices(workspace, capsys, choice):
+@pytest.mark.parametrize("local_executable", [False, True])
+def test_identity_conflicts_print_executable_choices(
+    workspace, capsys, choice, local_executable, tmp_path, monkeypatch
+):
     store, server, args = workspace
+    executable = "appletextnotes"
+    if local_executable:
+        binary = tmp_path / "Installed CLI" / "appletextnotes"
+        binary.parent.mkdir()
+        binary.write_text("#!/bin/sh\nexit 0\n")
+        binary.chmod(0o755)
+        executable = str(binary)
+        monkeypatch.setattr("appletextnotes.cli.sys.argv", [executable, "sync"])
     path = "-Bike24's letter.txt"
     store.write(path, "Bike24\nletter")
     assert main([*args, "sync"]) == 0
@@ -86,9 +97,13 @@ def test_identity_conflicts_print_executable_choices(workspace, capsys, choice):
     assert "No remote counterpart" in output.err
     assert "Item24" not in output.err
     assert "--remote-uid" not in output.err
-    commands = printed_commands(output.err)
+    commands = [
+        shlex.split(line)
+        for line in output.err.splitlines()
+        if line.startswith(shlex.quote(executable) + " ")
+    ]
     assert commands == [
-        ["appletextnotes", *args, "resolve", flag, "--", path]
+        [executable, *args, "resolve", flag, "--", path]
         for flag in ["--keep-local", "--accept-remote-deletion"]
     ]
     assert main([*args, "resolve", "--", path]) == 2

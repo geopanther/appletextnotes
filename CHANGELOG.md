@@ -8,7 +8,8 @@ changes under Unreleased until a final release is prepared.
 ### Added
 
 - Sync, pull, and push print copyable commands for each recorded conflict, with
-  quoted filenames, workspace paths and explicit dotenv paths. JSON remains on stdout.
+  quoted filenames, the active CLI executable, workspace paths and explicit dotenv
+  paths. JSON remains on stdout.
 - Identity conflicts offer commands to keep the local file as a separate remote
   note, accept its remote deletion, or link a known counterpart.
 - Document automatic merging, content-based conflict detection and timestamps in state.

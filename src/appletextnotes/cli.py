@@ -79,7 +79,13 @@ def prompt_password() -> SecretStr:
 
 
 def print_conflict_commands(store: Storage, env_file: Path | None) -> None:
-    argv = ["appletextnotes", "--workspace", str(store.root)]
+    executable = Path(sys.argv[0])
+    command = (
+        str(executable.absolute())
+        if executable.name == "appletextnotes" and executable.is_file()
+        else "appletextnotes"
+    )
+    argv = [command, "--workspace", str(store.root)]
     if env_file is not None:
         argv.extend(["--env-file", str(env_file.resolve())])
     for note in sorted(store.load().notes.values(), key=lambda note: note.path):

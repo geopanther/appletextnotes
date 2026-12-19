@@ -109,8 +109,9 @@ Unresolved merges create identical marked copies in the tracked file and a
 Edit the tracked file, remove all conflict markers, then run
 `appletextnotes resolve FILE`.
 `sync`, `pull`, and `push` print one shell-quoted resolve command per recorded
-text or deletion conflict, including on repeat runs. Commands include the workspace
-and any explicit `--env-file`; reuse the same connection settings when resolving.
+text or deletion conflict, including on repeat runs. Commands use the active CLI
+executable and include the workspace and any explicit `--env-file`; reuse the same
+connection settings when resolving.
 Hints go to stderr, preserving JSON on stdout. Dry runs omit resolve commands
 because planned conflicts have not been recorded yet.
 Further remote edits are merged against the remote version observed at conflict
