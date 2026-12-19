@@ -41,22 +41,28 @@ commands never recreate a missing mailbox. The default mailbox is `Notes`.
 directories for an initialized workspace. Global options precede the command.
 `status` is offline and does not read credentials.
 
-On macOS, `init` installs and starts a user launch agent for this workspace by
-default. Automatic sync applies changes immediately, including deletions; use
+On macOS, `init` installs two user launch agents for this workspace by
+default. Automatic sync applies changes, including deletions; use
 `init --no-launch-agent` to review a dry run first or to manage sync yourself.
 Linux skips launch-agent installation. Repeating `init` preserves existing notes
-and sync state and refreshes the agent; it rejects a different account or mailbox.
+and sync state and refreshes the agents; it rejects a different account or mailbox.
 
-The agent runs `appletextnotes watch` with the active Python installation. It
-reconciles both directions at startup and every ten minutes, and checks note
-contents every two seconds to upload local `.txt` creations, edits, renames and
-deletions. Only files in the workspace root participate; conflict companions,
-metadata and other file types are ignored. Content polling catches in-place
-editor saves as well as file replacements. Unchanged notes cause no uploads.
-Conflicts use the same preservation and explicit resolution rules as manual sync.
-Connection or configuration failures retry after 30 seconds; local edits made
-during a sync are checked again afterward. The agent runs while you are logged in,
-restarts after a crash, and resumes checking after the Mac wakes.
+The remote agent uses `StartInterval=600` to run a noninteractive `pull` at GUI
+login and every ten minutes. It downloads remote changes without uploading local
+edits. The local agent uses launchd's `WatchPaths` to start `auto-sync` when the
+workspace changes, watching the workspace and its existing note files. Each
+invocation finishes and exits; there is no local polling loop or local timer.
+Only `.txt` files in the workspace root participate; conflict companions, metadata
+and other file types are ignored. An unchanged note-content snapshot makes the
+local command exit without connecting or writing a checkpoint, so metadata and
+log changes do not cause repeated syncs.
+
+Local changes use the same reconciliation and conflict protection as manual
+`sync`. Failed local uploads can be retried by another path change or manual
+`sync`; the remote timer only pulls. Launchd can coalesce or miss filesystem
+events, so use manual `sync` when you need to verify all changes explicitly.
+Both agents run in the user's GUI session (`gui/<uid>`, session type `Aqua`).
+Manual `sync`, `pull`, and `push` also work over SSH with their usual credentials.
 
 Background sync cannot prompt for a password and does not inherit exported shell
 variables. Set `APPLETEXTNOTES_IMAP_PASSWORD` in the workspace's `.env`, the
@@ -67,28 +73,35 @@ never copied into the plist or sync state. A password entered at the `init` prom
 is used only to initialize the workspace; the agent needs one of these unattended
 sources. Dotenv passwords are read again on every sync, so updates need no restart.
 
-Each workspace has its own
-`~/Library/LaunchAgents/com.appletextnotes.sync.<workspace-id>.plist`; `init`
-prints the exact path. The packaged template is
-[`src/appletextnotes/templates/com.appletextnotes.sync.plist`](src/appletextnotes/templates/com.appletextnotes.sync.plist).
-The installed plist preserves effective non-secret settings, `PATH`, the original
+Each workspace has `com.appletextnotes.sync.<workspace-id>.plist` and
+`com.appletextnotes.watch.<workspace-id>.plist` in `~/Library/LaunchAgents`;
+`init` prints both exact paths. The packaged templates are
+[`com.appletextnotes.sync.plist`](src/appletextnotes/templates/com.appletextnotes.sync.plist)
+and [`com.appletextnotes.watch.plist`](src/appletextnotes/templates/com.appletextnotes.watch.plist).
+The installed plists preserve effective non-secret settings, `PATH`, the original
 working directory and any explicit dotenv path. Run `init` again to refresh these
 settings or the Python installation path after changing them. Logs are written to
-`.appletextnotes/agent.stdout.log` and `.appletextnotes/agent.stderr.log`.
+`.appletextnotes/agent.sync.stdout.log` and `.appletextnotes/agent.sync.stderr.log`,
+with matching `agent.watch.*.log` files for the local agent.
 Installation failures leave the workspace intact; rerun `init` from your logged-in
-macOS session to retry.
+macOS GUI session to retry. Run `init` again after upgrading from the previous
+polling agent to replace its registered configuration.
 
 To stop automatic sync, replace the example ID with the path printed by `init`:
 
 ```bash
-agent="$HOME/Library/LaunchAgents/com.appletextnotes.sync.<workspace-id>.plist"
-launchctl bootout "gui/$(id -u)" "$agent"
-rm "$agent"
+for kind in sync watch; do
+    agent="$HOME/Library/LaunchAgents/com.appletextnotes.${kind}.<workspace-id>.plist"
+    launchctl bootout "gui/$(id -u)" "$agent"
+    rm "$agent"
+done
 ```
 
-`init --no-launch-agent` skips installation and leaves an existing agent running.
-You can also run `appletextnotes watch` in the foreground on macOS or Linux;
-Ctrl-C stops it. It requires an initialized workspace and unattended credentials.
+`init --no-launch-agent` skips installation and leaves existing agents registered.
+For scripting, `auto-sync` and its `watch` alias perform one unattended sync when
+note contents have changed since their previous successful invocation. They
+require an initialized workspace and unattended credentials. `--non-interactive`
+also disables password prompts for ordinary network commands.
 
 - `pull` downloads remote changes and propagates unchanged remote deletions locally.
 - `push` uploads local changes and propagates unchanged local deletions remotely.

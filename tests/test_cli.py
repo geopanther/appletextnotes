@@ -309,7 +309,7 @@ def test_init_installs_and_retries_agent_without_resetting_state(tmp_path, monke
         attempts.append((store.root, settings.imap_folder, env_file))
         if len(attempts) == 1:
             raise LaunchAgentError("launch agent installation failed")
-        return tmp_path / "agent.plist"
+        return [tmp_path / "agent.plist"]
 
     monkeypatch.setattr("appletextnotes.cli.install_launch_agent", install)
     assert main(["init"]) == 1
@@ -327,8 +327,9 @@ def test_init_installs_and_retries_agent_without_resetting_state(tmp_path, monke
     assert len(attempts) == 2
 
 
+@pytest.mark.parametrize("command", ["auto-sync", "watch"])
 @pytest.mark.parametrize("module_entry", [False, True])
-def test_watch_never_prompts_and_reloads_password(tmp_path, monkeypatch, module_entry):
+def test_auto_sync_never_prompts_and_reloads_password(tmp_path, monkeypatch, module_entry, command):
     server = MockServer()
     monkeypatch.setenv("APPLETEXTNOTES_IMAP_SERVER", "test")
     monkeypatch.setenv("APPLETEXTNOTES_IMAP_USERNAME", "user")
@@ -346,7 +347,7 @@ def test_watch_never_prompts_and_reloads_password(tmp_path, monkeypatch, module_
     def prompt(_):
         pytest.fail("Background sync must never prompt")
 
-    def run_watch(store, synchronize):
+    def run_once(store, synchronize):
         assert store.root == tmp_path
         assert synchronize() == 2
         (tmp_path / ".env").write_text("APPLETEXTNOTES_IMAP_PASSWORD=from-dotenv\n")
@@ -356,14 +357,40 @@ def test_watch_never_prompts_and_reloads_password(tmp_path, monkeypatch, module_
         return 0
 
     monkeypatch.setattr("appletextnotes.cli.getpass.getpass", prompt)
-    monkeypatch.setattr("appletextnotes.cli.watch", run_watch)
+    monkeypatch.setattr("appletextnotes.cli.run_once", run_once)
     if module_entry:
-        monkeypatch.setattr("sys.argv", ["appletextnotes", "--workspace", str(tmp_path), "watch"])
+        monkeypatch.setattr("sys.argv", ["appletextnotes", "--workspace", str(tmp_path), command])
         assert main() == 0
     else:
-        assert main(["--workspace", str(tmp_path), "watch"]) == 0
+        assert main(["--workspace", str(tmp_path), command]) == 0
     assert seen == ["initial", "from-dotenv", "updated"]
 
 
-def test_watch_requires_initialized_workspace():
-    assert main(["watch"]) == 1
+def test_auto_sync_requires_initialized_workspace():
+    assert main(["auto-sync"]) == 1
+
+
+def test_non_interactive_pull_downloads_without_uploading_local_files(tmp_path, monkeypatch):
+    from appletextnotes.text import encode_note
+
+    server = MockServer()
+    monkeypatch.setenv("APPLETEXTNOTES_IMAP_SERVER", "test")
+    monkeypatch.setenv("APPLETEXTNOTES_IMAP_USERNAME", "user")
+    monkeypatch.setenv("APPLETEXTNOTES_IMAP_PASSWORD", "secret")
+    monkeypatch.setattr(
+        "appletextnotes.cli.IMAPTransport.connect", lambda settings: server.client()
+    )
+    assert main(["init", "--no-launch-agent"]) == 0
+    server.add(encode_note("Remote\nbody"))
+    (tmp_path / "local.txt").write_text("Local\nbody")
+    assert main(["--non-interactive", "pull"]) == 0
+    assert (tmp_path / "remote.txt").read_text() == "Remote\nbody"
+    assert "append" not in server.history
+    assert len(server.boxes["Notes"]) == 1
+    monkeypatch.delenv("APPLETEXTNOTES_IMAP_PASSWORD")
+
+    def prompt(_):
+        pytest.fail("Noninteractive commands must never prompt")
+
+    monkeypatch.setattr("appletextnotes.cli.getpass.getpass", prompt)
+    assert main(["--non-interactive", "pull"]) == 2
